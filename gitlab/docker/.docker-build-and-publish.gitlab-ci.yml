@@ -1,0 +1,54 @@
+include:
+  - project: paybyphone/development/build-and-release/ci-pipelines/templates
+    file: pipelines/.default-config.gitlab-ci.yml
+    ref: v3.17.4
+  - local: "gitlab/Container/Container-Build-Linux.gitlab-ci.yml"
+
+docker-build:
+  extends:
+    - .oidc_id_tokens
+    - .image:build
+    - .not_main_branch_rules
+  needs: [] # start build right away
+
+container-scan:
+  extends:
+    - .oidc_id_tokens
+    - .image:scan
+    - .not_main_branch_rules
+  needs:
+    - job: docker-build
+      artifacts: true
+
+# Post scan results back to the mr
+container-scan-mr-report:
+  extends:
+    - .oidc_id_tokens
+    - .image:scan:mr-report
+    - .mr_branch_rules
+  needs:
+    - job: docker-build
+      artifacts: true
+
+publish-to-staging:
+  extends:
+    - .oidc_id_tokens
+    - .image:publish:staging
+    - .not_main_branch_rules
+  needs:
+    - job: docker-build
+      artifacts: true
+    - job: container-scan
+
+promote-to-release:
+  stage: publish
+  extends:
+    - .oidc_id_tokens
+    - .image:promote:release-from-mr
+    - .main_branch_only_rules
+  variables:
+    OIDC_AUDIENCE_VAR_JF_PBP_ARTIFACTORY_TOKEN: gitlab-ci-release
+  dependencies: []
+  tags:
+    - linux_amd64
+    - prod

@@ -1,0 +1,94 @@
+include:
+  - local: gitlab/templates/.frontend-deploy-scripts.gitlab-ci.yml
+
+variables:
+  NODE_VERSION: "22"
+  ROLE_NAME_TO_ASSUME: "pbp-cloudplatform-cicd-app-deployer"
+  AWS_TENANT: 'pd-ai'
+  DEV_AWS_ACCOUNT_ID: '987884583816'
+  INT_AWS_ACCOUNT_ID: '017684098992'
+  CONS_AWS_ACCOUNT_ID: '800939197206'
+  PROD_AWS_ACCOUNT_ID: '272206397312'
+  BUCKET_PATH: "s3://pbp-app-genassist-web-${AWS_ACCOUNT_ID}-ca-central-1/public"
+  UPLOAD_SOURCE_MAPS_TO_RAYGUN: 'False' # requires scripts/uploadSourceMapsToRaygun.js as seen in the corp-accounts web-admin-portal
+
+workflow:
+  rules:
+    - when: always  # Allow pipeline to always run
+
+stages: 
+  - deploy
+
+dev-deploy:
+  image: ${PBP_DOCKERHUB_DOCKER_REMOTE}/node:${NODE_VERSION}
+  stage: deploy
+  environment:
+    name: dev
+  variables:
+    AWS_ACCOUNT_ID: ${DEV_AWS_ACCOUNT_ID}
+    MAX_AGE: 5
+  extends:
+    - .deploy
+  when: manual
+  before_script:
+   - cd frontend
+   - npm ci --cache .npm --prefer-offline
+  tags:
+    - dev
+    - linux_amd64
+
+
+int-deploy:
+  image: ${PBP_DOCKERHUB_DOCKER_REMOTE}/node:${NODE_VERSION}
+  stage: deploy
+  environment:
+    name: int
+  variables:
+    AWS_ACCOUNT_ID: ${INT_AWS_ACCOUNT_ID}
+    MAX_AGE: 5
+  extends:
+    - .deploy
+  when: manual
+  before_script:
+   - cd frontend
+   - npm ci --cache .npm --prefer-offline
+  tags:
+    - int
+    - linux_amd64
+
+cons-deploy:
+  image: ${PBP_DOCKERHUB_DOCKER_REMOTE}/node:${NODE_VERSION}
+  stage: deploy
+  environment:
+    name: cons 
+  variables:
+    AWS_ACCOUNT_ID: ${CONS_AWS_ACCOUNT_ID}
+    MAX_AGE: 120
+  extends:
+    - .deploy
+  when: manual
+  before_script:
+   - cd frontend
+   - npm ci --cache .npm --prefer-offline
+  tags:
+    - cons
+    - linux_amd64
+
+
+prod-deploy:
+  image: ${PBP_DOCKERHUB_DOCKER_REMOTE}/node:${NODE_VERSION}
+  stage: deploy
+  environment:    
+    name: prod
+  variables: 
+    AWS_ACCOUNT_ID: ${PROD_AWS_ACCOUNT_ID}
+    MAX_AGE: 300
+  extends:
+    - .deploy
+  when: manual
+  before_script:
+   - cd frontend
+   - npm ci --cache .npm --prefer-offline
+  tags:
+    - prod
+    - linux_amd64

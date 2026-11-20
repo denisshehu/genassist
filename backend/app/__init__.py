@@ -362,6 +362,7 @@ def create_celery():
             "health_check_interval": 30,
         },
         worker_enable_mingle=False,  # Disable mingle to avoid cross-slot errors on startup
+        worker_enable_remote_control=False,  # Required for AWS Valkey Serverless
         task_serializer="json",
         accept_content=["json"],
         timezone="UTC",
