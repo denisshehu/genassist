@@ -1,0 +1,64 @@
+
+.assume_role: &assume_role
+  - DEPLOY_ROLE=$(aws sts assume-role --role-arn "arn:aws:iam::${AWS_ACCOUNT_ID}:role/${ROLE_NAME_TO_ASSUME}" --role-session-name tfdeploy --external-id "${AWS_ACCOUNT_ID}")
+  - export AWS_ACCESS_KEY_ID=$(echo $DEPLOY_ROLE| jq -r .Credentials.AccessKeyId)
+  - export AWS_SECRET_ACCESS_KEY=$(echo $DEPLOY_ROLE| jq -r .Credentials.SecretAccessKey)
+  - export AWS_SESSION_TOKEN=$(echo $DEPLOY_ROLE| jq -r .Credentials.SessionToken)
+  - echo "AWS Assumed Creds:"
+  - aws sts get-caller-identity
+  
+.install_py_aws_cli: &install_py_aws_cli
+  - |
+    DEBIAN_FRONTEND=noninteractive apt-get update \
+    && apt-get upgrade -y \
+    && apt-get install -y --no-install-recommends \
+    python3 python3-pip jq awscli \
+    python3-setuptools \
+    && apt-get clean \
+    && python3 -m pip --no-cache-dir install --upgrade awscli --break-system-packages
+
+
+# TODO : See if we can implement quick rollback pipeline https://gitlab.com/paybyphone/development/pas/paybyphone-acquire/acquire-console/acquire-console-web/-/blob/develop/.gitlab-ci.yml#L228
+.deploy:
+  image: ${PBP_DOCKERHUB_DOCKER_REMOTE}/node:${NODE_VERSION}
+  stage: deploy
+  when: manual
+  variables:
+    UPLOAD_SOURCE_MAPS_TO_RAYGUN: False
+    MAX_AGE: 120
+    EXCLUDE: "*.map"
+    BUILD_OUTPUT_DIR: "dist"
+    CLOUDFRONT_DISTRIBUTION_ID: ""
+  before_script:
+   - npm ci --cache .npm --prefer-offline
+  script:
+    - *install_py_aws_cli
+    - *assume_role
+    # Create .env file from GitLab variables
+    # - echo "VITE_PRIVATE_API_URL=${VITE_PRIVATE_API_URL}" >> .env
+    # - echo "VITE_PUBLIC_API_URL=${VITE_PUBLIC_API_URL}" >> .env
+    # - echo "VITE_WEBSOCKET_PUBLIC_URL=${VITE_WEBSOCKET_PUBLIC_URL}" >> .env
+    # - echo "VITE_WEBSOCKET_PRIVATE_URL=${VITE_WEBSOCKET_PRIVATE_URL}" >> .env
+    # show .env
+    # - cat .env
+    # Build and deploy
+    - echo "Creating application build with job IID ${CI_PIPELINE_IID}..."
+    - npm run build
+    - echo "Deploying application build..."    
+    - echo "=== TROUBLESHOOTING DEBUG INFO ==="
+    - echo "Current working directory:" && pwd
+    - echo "BUILD_OUTPUT_DIR variable:" && echo "${BUILD_OUTPUT_DIR}"
+    - echo "BUCKET_PATH variable:" && echo "${BUCKET_PATH}"
+    - echo "Listing current directory:" && ls -la
+    - echo "Checking if ${BUILD_OUTPUT_DIR} exists:" && test -d "${BUILD_OUTPUT_DIR}" && echo "EXISTS" || echo "DOES NOT EXIST"
+    - echo "If dist exists, listing contents:" && (test -d "${BUILD_OUTPUT_DIR}" && ls -la "${BUILD_OUTPUT_DIR}" || echo "Directory not found")
+    - echo "Checking parent directory:" && ls -la ..
+    - echo "=== END DEBUG INFO ==="    
+    - aws s3 sync ${BUILD_OUTPUT_DIR} $BUCKET_PATH --exclude '${EXCLUDE}' --delete --cache-control max-age=${MAX_AGE}
+  cache:
+    key:
+      files:
+        - package-lock.json
+    paths:
+      - .npm/
+

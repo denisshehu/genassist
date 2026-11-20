@@ -1,0 +1,17 @@
+# OVERRIDEN
+## ref: https://gitlab.com/paybyphone/development/build-and-release/ci-pipelines/templates/-/blob/v3.12.0/pipelines/.ecr-release-linux-pipeline.gitlab-ci.yml?ref_type=tags
+
+include:
+  - local: gitlab/docker/.docker-build-and-publish.gitlab-ci.yml
+  - project: paybyphone/development/build-and-release/ci-pipelines/templates
+    file: pipelines/aws-deploy/.ecr-publish-pipeline.gitlab-ci.yml
+    ref: v3.17.4
+
+variables:
+  SVC_PREFIX: "svc"
+  AWS_RESOURCE_PREFIX: "pbp-app-"
+  AWS_RESOURCE_NAME: "${AWS_RESOURCE_PREFIX}${SVC_NAME}"
+  IMAGE_NAME: "pbp/${SVC_PREFIX}-${SVC_NAME}"
+  TF_VAR_build_version: "${CI_COMMIT_SHORT_SHA}"
+  ADD_UNIX_TIMESTAMP_SUFFIX: "true"
+  DISABLE_TERRAFORM_DEPLOY: "false"
