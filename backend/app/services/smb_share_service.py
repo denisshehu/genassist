@@ -51,12 +51,16 @@ class SMBShareFSService:
             smb_host/smb_share/smb_user/smb_pass: SMB connection settings (ignored in local mode)
             smb_port: Optional explicit SMB port (e.g., 445)
             use_local_fs: True to operate on local filesystem
-            local_root: Base path for local operations (defaults to current working dir)
+            local_root: Base path for local operations (required in local mode; LOCAL_ROOT env as fallback)
         """
         self.use_local_fs = use_local_fs
 
         # Local base (equivalent to previous self.smb_mount semantic)
-        self.local_root = Path(local_root or os.getenv("LOCAL_ROOT", "."))
+        # Never fall back to the working directory: it holds the backend code and .env
+        root = local_root or os.getenv("LOCAL_ROOT")
+        if use_local_fs and not root:
+            raise ValueError("local_root is required when use_local_fs is true")
+        self.local_root = Path(root) if root else None
 
         # SMB settings
         if not use_local_fs:
@@ -138,7 +142,6 @@ class SMBShareFSService:
         subpath = subpath.replace("/", "\\").lstrip("\\")
         # First join \\HOST\SHARE
         root = f"\\\\{self.smb_host}\\{self.smb_share}"
-        # return smbpath.join(root, subpath) if subpath else root
         return root +"\\"+subpath if subpath else root
     async def _smb_exists(self, abs_unc: str) -> bool:
         return await asyncio.to_thread(smbpath.exists, abs_unc)
@@ -262,7 +265,7 @@ class SMBShareFSService:
         abs_unc = self._smb_abspath(filepath)
 
         # Ensure parent directory exists (create if missing)
-        _, unc_parent = await self.get_unc_subpath(abs_unc)  # smbpath.dirname(abs_unc)
+        _, unc_parent = await self.get_unc_subpath(abs_unc)
         if not await self._smb_exists(unc_parent):
             await asyncio.to_thread(mkdir, unc_parent)
 
@@ -323,7 +326,7 @@ class SMBShareFSService:
                 return
 
             for de in entries:
-                child = unc + "\\" + de.name # smbpath.join(unc, de.name)
+                child = unc + "\\" + de.name
                 if de.is_dir():
                     await _rm_tree(child)
                     await asyncio.to_thread(rmdir, child)

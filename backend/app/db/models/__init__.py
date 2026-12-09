@@ -1,7 +1,6 @@
 from app.db.models.agent_execution_daily_stats import AgentExecutionDailyStatsModel
 from app.db.models.agent_response_log import AgentResponseLogModel
 
-# from app.db.models.api_key_permission import ApiKeyPermissionModel
 from app.db.models.api_key import ApiKeyModel
 from app.db.models.api_key_role import ApiKeyRoleModel
 from app.db.models.audio_provider import AudioProvidersModel
@@ -68,6 +67,14 @@ from .support_ticket import (
 )
 from .template import TemplateModel
 from .tenant import TenantModel
+from .test_suite import (
+    TestCaseModel,
+    TestEvaluationModel,
+    TestResultModel,
+    TestRunModel,
+    TestSuiteModel,
+    TestToolRuleResultModel,
+)
 from .tool import ToolModel
 from .user_group import UserGroupModel
 from .user_supervised_group import UserSupervisedGroupModel
@@ -143,6 +150,12 @@ __all__ = [
     "UserSupervisedGroupModel",
     "PromptVersionModel",
     "PromptConfigModel",
+    "TestSuiteModel",
+    "TestCaseModel",
+    "TestEvaluationModel",
+    "TestRunModel",
+    "TestResultModel",
+    "TestToolRuleResultModel",
     "FilesUploadSessionModel",
     "AudioProvidersModel",
     "FallbackChainModel",
