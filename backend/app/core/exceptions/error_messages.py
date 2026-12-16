@@ -103,6 +103,7 @@ class ErrorKey(Enum):
     WORKFLOW_VERSION_IN_USE_BY_ML_MODEL = "WORKFLOW_VERSION_IN_USE_BY_ML_MODEL"
     AGENT_IN_USE_BY_ML_MODEL = "AGENT_IN_USE_BY_ML_MODEL"
     FILE_IN_USE_BY_ML_MODEL = "FILE_IN_USE_BY_ML_MODEL"
+    MCP_SERVER_CONFIG_INVALID = "MCP_SERVER_CONFIG_INVALID"
     SUB_AGENT_SESSION_STALE = "SUB_AGENT_SESSION_STALE"
     SUB_AGENT_INVALID_TOPOLOGY = "SUB_AGENT_INVALID_TOPOLOGY"
     SUB_AGENT_INVALID_CONFIG = "SUB_AGENT_INVALID_CONFIG"
@@ -341,6 +342,7 @@ ERROR_MESSAGES = {
             "This file cannot be deleted while an ML model or model version uses it ({0}). "
             "Delete those models first."
         ),
+        ErrorKey.MCP_SERVER_CONFIG_INVALID: "The MCP server configuration is not valid.",
         ErrorKey.OPERATOR_ROLE_MISSING: "Operator role missing.",
         ErrorKey.CREATE_USER_TYPE_IN_MENU: "Operators and ai agents should be created in their specific menus.",
         ErrorKey.LOGIN_ERROR_CONSOLE_USER: "Failed to give access for console type user.",
@@ -535,6 +537,7 @@ ERROR_MESSAGES = {
         ErrorKey.LOOP_INVALID_TOPOLOGY: "Une boucle de ce workflow n'est pas connectée correctement : {0}",
         ErrorKey.RECAPTCHA_MISCONFIGURED: "Le chat est indisponible : reCAPTCHA est activé mais son compte de service n'est pas configuré correctement. Veuillez contacter l'administrateur.",
         ErrorKey.METADATA_KEY_CONFLICT: "La clé de métadonnées '{1}' ne peut pas être définie, car '{0}' n'est pas un objet.",
+        ErrorKey.MCP_SERVER_CONFIG_INVALID: "La configuration du serveur MCP n'est pas valide.",
     },
 }
 
