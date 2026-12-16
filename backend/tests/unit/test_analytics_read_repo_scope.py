@@ -318,6 +318,13 @@ async def test_guardrail_totals_denied_scope_returns_nothing_without_querying(mo
 
 
 @pytest.mark.asyncio
+async def test_topic_counts_denied_scope_returns_nothing_without_querying(monkeypatch):
+    repo, db = _repo_with_scope(monkeypatch, [])
+    assert await repo.get_topic_counts() == []
+    assert db.statements == []
+
+
+@pytest.mark.asyncio
 async def test_guardrail_totals_count_every_row_of_the_authorized_agents_in_the_window(monkeypatch):
     first, second = uuid4(), uuid4()
     repo, db = _repo_with_scope(monkeypatch, [first, second])
@@ -331,3 +338,26 @@ async def test_guardrail_totals_count_every_row_of_the_authorized_agents_in_the_
     assert "guardrail_events.created_at < '2026-08-08 00:00:00+00:00'" in sql
     assert "guardrail_events.is_deleted = 0" in sql
     assert "conversation" not in sql
+
+
+@pytest.mark.asyncio
+async def test_topic_counts_filter_by_agent_and_both_date_bounds(monkeypatch):
+    agent_id = uuid4()
+    repo, db = _repo_with_scope(monkeypatch, [agent_id])
+    await repo.get_topic_counts(
+        agent_id=agent_id,
+        from_date=datetime(2026, 11, 1, tzinfo=timezone.utc),
+        to_date=datetime(2026, 11, 30, 23, 59, 59, 999999, tzinfo=timezone.utc),
+    )
+    sql = _sql(db.statements[0])
+    assert "initcap(trim(conversation_analysis.topic))" in sql
+    assert f"agents.id = '{agent_id}'" in sql
+    assert "conversations.conversation_date >= '2026-11-01 00:00:00+00:00'" in sql
+    assert "conversations.conversation_date <= '2026-11-30 23:59:59.999999+00:00'" in sql
+
+
+@pytest.mark.asyncio
+async def test_escalation_node_denied_scope_is_none_without_querying(monkeypatch):
+    repo, db = _repo_with_scope(monkeypatch, [])
+    assert await repo.get_escalation_node_type(uuid4()) is None
+    assert db.statements == []
