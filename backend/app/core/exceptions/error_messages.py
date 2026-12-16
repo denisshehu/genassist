@@ -100,6 +100,7 @@ class ErrorKey(Enum):
     WORKFLOW_VERSION_IN_USE_BY_MCP_SERVER = "WORKFLOW_VERSION_IN_USE_BY_MCP_SERVER"
     WORKFLOW_VERSION_IN_USE_BY_ML_MODEL = "WORKFLOW_VERSION_IN_USE_BY_ML_MODEL"
     AGENT_IN_USE_BY_ML_MODEL = "AGENT_IN_USE_BY_ML_MODEL"
+    MCP_SERVER_CONFIG_INVALID = "MCP_SERVER_CONFIG_INVALID"
     SUB_AGENT_SESSION_STALE = "SUB_AGENT_SESSION_STALE"
     SUB_AGENT_INVALID_TOPOLOGY = "SUB_AGENT_INVALID_TOPOLOGY"
     SUB_AGENT_INVALID_CONFIG = "SUB_AGENT_INVALID_CONFIG"
@@ -326,6 +327,7 @@ ERROR_MESSAGES = {
             "This agent cannot be deleted while an ML model's pipeline configuration uses one of its "
             "workflow versions ({0}). Remove those configurations first."
         ),
+        ErrorKey.MCP_SERVER_CONFIG_INVALID: "The MCP server configuration is not valid.",
         ErrorKey.OPERATOR_ROLE_MISSING: "Operator role missing.",
         ErrorKey.CREATE_USER_TYPE_IN_MENU: "Operators and ai agents should be created in their specific menus.",
         ErrorKey.LOGIN_ERROR_CONSOLE_USER: "Failed to give access for console type user.",
@@ -510,6 +512,7 @@ ERROR_MESSAGES = {
         ErrorKey.SUB_AGENT_INVALID_TOPOLOGY: "Les connexions de sous-agents de ce workflow sont invalides : {0}",
         ErrorKey.SUB_AGENT_INVALID_CONFIG: "Un sous-agent de ce workflow est mal configuré : {0}",
         ErrorKey.LOOP_INVALID_TOPOLOGY: "Une boucle de ce workflow n'est pas connectée correctement : {0}",
+        ErrorKey.MCP_SERVER_CONFIG_INVALID: "La configuration du serveur MCP n'est pas valide.",
     },
 }
 
