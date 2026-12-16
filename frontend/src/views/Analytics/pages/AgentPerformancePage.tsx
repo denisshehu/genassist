@@ -28,6 +28,11 @@ import {
 } from "../components/AnalyticsEmptyStates";
 import { AgentPerformancePageSkeleton } from "../components/skeletons";
 import { cn } from "@/helpers/utils";
+import { toast } from "react-hot-toast";
+import { updateAgentConfig } from "@/services/api";
+import { currentUserIsAdmin } from "@/services/auth";
+import { extractErrorMessage } from "@/helpers/apiError";
+import { containmentStats } from "../helpers/containment";
 import { useAnalyticsFilters } from "../hooks/useAnalyticsFilters";
 import {
   aggregateAgentRows,
@@ -44,8 +49,8 @@ import {
 import type {
   AgentStatsSummaryResponse,
   AgentDailyStatsItem,
-  NodeTypeBreakdownItem,
   GuardrailTotalsItem,
+  NodeTypeBreakdownResponse,
 } from "@/interfaces/analyticsReports.interface";
 import { nodeTypeLabel } from "@/helpers/nodeTypeLabel";
 import { ExportButton } from "@/components/ui/ExportButton";
@@ -88,9 +93,11 @@ const AgentPerformancePage = () => {
   const [error, setError] = useState<string | null>(null);
   const [selectedItem, setSelectedItem] = useState<AgentDailyStatsItem | null>(null);
 
-  // Escalation node config
-  const [nodeBreakdown, setNodeBreakdown] = useState<NodeTypeBreakdownItem[]>([]);
-  const [escalationNode, setEscalationNode] = useState<string>("");
+  const [breakdown, setBreakdown] =
+    useState<NodeTypeBreakdownResponse | null>(null);
+  const [savingEscalation, setSavingEscalation] = useState(false);
+  const nodeBreakdown = breakdown?.items ?? [];
+  const escalationNode = breakdown?.escalation_node_type ?? "";
 
   const dataRequestId = useRef(0);
   const breakdownRequestId = useRef(0);
@@ -137,6 +144,22 @@ const AgentPerformancePage = () => {
     }
   };
 
+  const saveEscalationNode = async (agentId: string, value: string | null) => {
+    const updated = await updateAgentConfig(agentId, {
+      escalation_node_type: value,
+    });
+    const saved = !!updated && (updated.escalation_node_type ?? null) === value;
+    if (saved) {
+      localStorage.removeItem(LS_KEY(agentId));
+      setBreakdown((prev) =>
+        prev?.agent_id === agentId
+          ? { ...prev, escalation_node_type: value }
+          : prev
+      );
+    }
+    return saved;
+  };
+
   const fromTime = dateRange?.from?.getTime();
   const toTime = dateRange?.to?.getTime();
   const compareFromTime = compareDateRange?.from?.getTime();
@@ -147,18 +170,27 @@ const AgentPerformancePage = () => {
 
     if (agentFilter !== "all") {
       const request = ++breakdownRequestId.current;
-      setEscalationNode(localStorage.getItem(LS_KEY(agentFilter)) ?? "");
-      fetchAgentNodeBreakdown(agentFilter, toUtcBucketDateParams(dateRange))
+      const agentId = agentFilter;
+      setBreakdown(null);
+      fetchAgentNodeBreakdown(agentId, toUtcBucketDateParams(dateRange))
         .then((data) => {
-          if (request === breakdownRequestId.current) setNodeBreakdown(data?.items ?? []);
+          if (request !== breakdownRequestId.current) return;
+          setBreakdown(data);
+          if (data?.escalation_node_type) localStorage.removeItem(LS_KEY(agentId));
+          const legacy = localStorage.getItem(LS_KEY(agentId));
+          if (!data || !legacy) return;
+          saveEscalationNode(agentId, legacy)
+            .then((saved) => {
+              if (saved) toast.success("Escalation node saved");
+            })
+            .catch(() => {});
         })
         .catch(() => {
-          if (request === breakdownRequestId.current) setNodeBreakdown([]);
+          if (request === breakdownRequestId.current) setBreakdown(null);
         });
     } else {
       breakdownRequestId.current++;
-      setEscalationNode("");
-      setNodeBreakdown([]);
+      setBreakdown(null);
     }
   }, [
     fromTime,
@@ -170,35 +202,34 @@ const AgentPerformancePage = () => {
     compareToTime,
   ]);
 
-  const handleEscalationNodeChange = (value: string) => {
-    setEscalationNode(value);
-    if (agentFilter !== "all") {
-      if (value) {
-        localStorage.setItem(LS_KEY(agentFilter), value);
-      } else {
-        localStorage.removeItem(LS_KEY(agentFilter));
-      }
+  const handleEscalationNodeChange = async (value: string) => {
+    if (agentFilter === "all") return;
+    setSavingEscalation(true);
+    try {
+      if (await saveEscalationNode(agentFilter, value || null))
+        toast.success("Escalation node saved");
+      else toast.error("Failed to save escalation node");
+    } catch (error) {
+      toast.error(extractErrorMessage(error, "Failed to save escalation node"));
+    } finally {
+      setSavingEscalation(false);
     }
   };
 
-  // Derived escalation metrics (conversation-based)
   const escalationItem = nodeBreakdown.find((n) => n.node_type === escalationNode);
   const totalConversations = summary?.total_unique_conversations ?? 0;
+  const containment = containmentStats(totalConversations, escalationNode, nodeBreakdown);
+  const escalatedConversations = containment?.escalated ?? 0;
+  const escalationRate = containment?.escalationRate ?? null;
+  const containmentRate = containment?.containmentRate ?? null;
 
-  // The node breakdown's unique_conversations is summed per day, so a conversation
-  // active on multiple days is counted once per day — it can exceed the distinct
-  // total_unique_conversations. A conversation can escalate at most once and only
-  // existing conversations can escalate, so cap the count at the total; this keeps
-  // the escalation rate in [0, 100%] (and containment in [0, 100%]).
-  const escalatedConversations = escalationItem
-    ? Math.min(escalationItem.unique_conversations, totalConversations)
-    : 0;
-
-  const escalationRate =
-    escalationItem && totalConversations > 0
-      ? escalatedConversations / totalConversations
-      : null;
-  const containmentRate = escalationRate !== null ? 1 - escalationRate : null;
+  const selectedAgent = agents.find((a) => a.id === agentFilter);
+  const canEditEscalation =
+    currentUserIsAdmin() ||
+    !(selectedAgent && "is_system" in selectedAgent && selectedAgent.is_system);
+  const escalationOptions = nodeBreakdown.map((n) => n.node_type);
+  if (escalationNode && !escalationOptions.includes(escalationNode))
+    escalationOptions.push(escalationNode);
 
   const conversationStatusByAgent = useMemo(
     () => toConversationCountsByAgent(summary?.conversation_status_by_agent),
@@ -384,6 +415,7 @@ const AgentPerformancePage = () => {
                     <Select
                       value={escalationNode || "__none__"}
                       onValueChange={(v) => handleEscalationNodeChange(v === "__none__" ? "" : v)}
+                      disabled={!breakdown || savingEscalation || !canEditEscalation}
                     >
                       <SelectTrigger className="w-56 h-8 text-xs">
                         <SelectValue placeholder="Select node to track…" />
@@ -392,9 +424,9 @@ const AgentPerformancePage = () => {
                         <SelectItem value="__none__">
                           <span className="text-muted-foreground">None configured</span>
                         </SelectItem>
-                        {nodeBreakdown.map((n) => (
-                          <SelectItem key={n.node_type} value={n.node_type}>
-                            {nodeTypeLabel(n.node_type)}
+                        {escalationOptions.map((nodeType) => (
+                          <SelectItem key={nodeType} value={nodeType}>
+                            {nodeTypeLabel(nodeType)}
                           </SelectItem>
                         ))}
                       </SelectContent>
@@ -426,11 +458,11 @@ const AgentPerformancePage = () => {
                           <div className="flex items-center gap-3 pt-1">
                             <span className="flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400">
                               <ThumbsUp className="w-3 h-3" />
-                              {escalationItem!.thumbs_up_count.toLocaleString()}
+                              {(escalationItem?.thumbs_up_count ?? 0).toLocaleString()}
                             </span>
                             <span className="flex items-center gap-1 text-xs text-rose-500">
                               <ThumbsDown className="w-3 h-3" />
-                              {escalationItem!.thumbs_down_count.toLocaleString()}
+                              {(escalationItem?.thumbs_down_count ?? 0).toLocaleString()}
                             </span>
                           </div>
                         </div>
@@ -458,11 +490,11 @@ const AgentPerformancePage = () => {
                           <div className="flex items-center gap-3 pt-1">
                             <span className="flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400">
                               <ThumbsUp className="w-3 h-3" />
-                              {Math.max(0, (summary?.total_thumbs_up ?? 0) - escalationItem!.thumbs_up_count).toLocaleString()}
+                              {Math.max(0, (summary?.total_thumbs_up ?? 0) - (escalationItem?.thumbs_up_count ?? 0)).toLocaleString()}
                             </span>
                             <span className="flex items-center gap-1 text-xs text-rose-500">
                               <ThumbsDown className="w-3 h-3" />
-                              {Math.max(0, (summary?.total_thumbs_down ?? 0) - escalationItem!.thumbs_down_count).toLocaleString()}
+                              {Math.max(0, (summary?.total_thumbs_down ?? 0) - (escalationItem?.thumbs_down_count ?? 0)).toLocaleString()}
                             </span>
                           </div>
                         </div>
