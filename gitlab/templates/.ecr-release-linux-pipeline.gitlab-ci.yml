@@ -15,3 +15,13 @@ variables:
   TF_VAR_build_version: "${CI_COMMIT_SHORT_SHA}"
   ADD_UNIX_TIMESTAMP_SUFFIX: "true"
   DISABLE_TERRAFORM_DEPLOY: "false"
+
+# The dev and int environments were torn down in
+# pbp-genassist-infrastructure!11, so their ECR registries no longer exist.
+aws-ecr-promote-dev:
+  rules:
+    - when: never
+
+aws-ecr-publish-int:
+  rules:
+    - when: never
