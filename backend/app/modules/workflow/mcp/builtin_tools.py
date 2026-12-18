@@ -284,22 +284,6 @@ async def _get_topics(args: _TopicsArgs) -> dict:
     return {**echo, "conversations_analyzed": total, "topics": topics}
 
 
-async def _get_guardrail_events(args: _RangeArgs) -> dict:
-    start, end, agent_id, echo = await _range_and_agent(args)
-    totals = await injector.get(AnalyticsReadService).get_guardrail_totals(
-        agent_id=agent_id,
-        activity_from_datetime=_day_start(start),
-        activity_to_datetime=_day_start(end + timedelta(days=1)),
-    )
-    return {
-        **echo,
-        "checks": [
-            {"check": item.check_type, "blocked": item.blocked, "flagged": item.flagged, "errors": item.errors}
-            for item in totals.items
-        ],
-    }
-
-
 async def _get_llm_usage(args: _LlmUsageArgs) -> dict:
     if args.group_by is not None and args.group_by not in LLM_USAGE_GROUPS:
         raise BuiltinToolError(f"group_by must be one of: {_LLM_USAGE_GROUPS_TEXT}")
@@ -567,14 +551,6 @@ BUILTIN_TOOLS: tuple[BuiltinTool, ...] = (
     ),
     BuiltinTool(
         ANALYTICS,
-        "get_guardrail_events",
-        "Guardrail results in the range by check: how many were blocked, flagged, or could not be checked.",
-        _RangeArgs,
-        P.Dashboard.READ,
-        _get_guardrail_events,
-    ),
-    BuiltinTool(
-        ANALYTICS,
         "get_llm_usage",
         f"LLM cost in USD, tokens and calls for the range (UTC). group_by splits the totals by one of: "
         f"{_LLM_USAGE_GROUPS_TEXT}. Costs cover priced calls only; cost_is_partial is true when some calls "
@@ -588,7 +564,7 @@ BUILTIN_TOOLS: tuple[BuiltinTool, ...] = (
         "get_reported_issues",
         "Reported feedback (message feedback that carries a comment) for a date range, counted by its current "
         "status: the total, totals for the three fixed categories (todo, in_progress, done) and one row per "
-        "status in the account's own order. A report counts on the day its feedback was last saved, so an "
+        "status in a fixed order. A report counts on the day its feedback was last saved, so an "
         "edited report moves to the later day, and done means its status now, not resolved in the range. "
         "Counts only, never the comment text.",
         _RangeArgs,
