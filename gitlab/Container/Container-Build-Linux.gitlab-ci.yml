@@ -1,0 +1,337 @@
+# This a copy of another file in this repo with some modifications. It will eventually replace ${PROJECT_DIR}/Container/Container-Build-Linux.gitlab-ci.yml
+variables:
+  DOCKERFILE_PATH: "./Dockerfile"
+  DOCKER_BUILD_EXTRA_ARGS: ""
+  DOCKER_IMAGE_VERSION: 25
+  JFROG_CLI_VERSION: "2.98.0"
+  DOCKER_BUILDKIT: 1
+  SERVICE_VERSION: ${CI_COMMIT_SHORT_SHA}
+  IMAGE_ARTIFACT_PATH: ${CI_COMMIT_SHORT_SHA}/image
+  DOCKER_PUSH_BETWEEN_JOBS: "false"
+
+  IMAGE_LABELS: >
+    --label created-on=$CI_JOB_STARTED_AT
+    --label project-name=$CI_PROJECT_NAME
+    --label project-url=$CI_PROJECT_URL
+    --label revision=$CI_COMMIT_SHA
+    --label source=$CI_PROJECT_URL
+    --label ci.tagorbranch=$CI_COMMIT_REF_NAME
+    --label ci.pipeline-url=$CI_PIPELINE_URL
+    --label ci.commit-url=$CI_PROJECT_URL/commit/$CI_COMMIT_SHA
+    --label ci.mr-url=$CI_PROJECT_URL/-/merge_requests/$CI_MERGE_REQUEST_ID
+
+default:
+  tags:
+    - dev
+    - linux_amd64
+
+#---[ Anchors ]----------------------------------------------------------------
+.install_pipeline_helpers: &install_pipeline_helpers
+  - apk update && apk upgrade && apk add --no-cache bash coreutils curl glab gomplate jq
+  - |
+    install_pipeline_helpers() {
+      _version="$1"
+      _package_name="pipeline_helpers"
+      _dest_dir="opt/scripts"
+      if [ -z "${_version}" ]; then
+        _version="latest"
+      fi
+      #--[Set Color Codes]--
+      RED='\033[31m'
+      GREEN='\033[32m'
+      CYAN='\033[0;36m'
+      WHITE='\033[0;37m'
+      BOLD='\033[1m'
+      NC='\033[0m'
+
+      #--[ Start the installation process ]--
+      echo -e "${CYAN}===${NC} ${BOLD}Pipeline Helpers Install${NC} ${CYAN}===================================================${NC}"
+      echo -e "Version:       ${BOLD}${_version}${NC}\n"
+
+      #--[ Check if the package is already installed ]--
+      if [ -f "${_dest_dir}/${_package_name}.sh" ]; then
+        echo -e "Install:  ${GREEN}${BOLD}OK!${NC} Already installed at ${CYAN}${BOLD}${_dest_dir}/${_package_name}.sh${NC}"
+        . "${_dest_dir}/${_package_name}.sh"
+        return 0
+      fi
+
+      #--[ Download the package ]--
+      mkdir -p "${_dest_dir}"
+      curl --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+        --no-progress-meter --fail-with-body -o "${_dest_dir}/${_package_name}.zip" \
+        "${CI_API_V4_URL}/projects/38894460/packages/generic/${_package_name}/${_version}/${_package_name}.zip"
+      if [ $? -ne 0 ]; then
+         echo -e "Install:       ${RED}FAILED!!!${NC} - Unable to download package version ${CYAN}${BOLD}${_version}${NC}."
+        return 1
+      fi
+      unzip -qq "${_dest_dir}/${_package_name}.zip" -d "${_dest_dir}"
+      chmod +x "${_dest_dir}/${_package_name}.sh"
+      rm "${_dest_dir}/${_package_name}.zip"
+      echo -e "Install:       ${GREEN}${BOLD}OK!${NC} Package location at ${CYAN}${BOLD}${_dest_dir}/${_package_name}.sh${NC}"
+      . "${_dest_dir}/${_package_name}.sh"
+      write_host_color "ScriptSourced: {green}{bold}OK!{/green}"
+      write_host_color "---"
+    }
+    install_pipeline_helpers "$PIPELINE_HELPERS_VERSION"
+
+.docker_helper_functions: &docker_helper_functions
+  # Some helper function and build script, since docker container default shell is /bin/sh we need to
+  # install bash then create a script to simplify dynamic docker build arguments.
+  - |
+    filter_docker_warning() {
+      grep -E -v "^WARNING! Your password will be stored unencrypted in |^Configure a credential helper to remove this warning. See|^https://docs.docker.com/engine/reference/commandline/login/#credentials-store" || true
+    }
+    docker_login_filtered() {
+      # $1 - username, $2 - password, $3 - registry
+      # this filters the stderr of the `docker login`, without merging stdout and stderr together
+      local result
+      result=$( { echo "$2" | docker login -u "$1" --password-stdin "$3" 2>&1 1>&3 | filter_docker_warning 1>&2; } 3>&1 )
+      echo "${3} - ${result} for ${1}"
+    }
+    #--[docker build script]------
+  - |
+    cat <<'EOF'>> docker_build.sh
+    #!/bin/bash -e
+
+    set -o pipefail
+
+    if [[ ! -f "${DOCKERFILE_PATH}" ]]; then
+      echo "Unable to find '${DOCKERFILE_PATH}'. Exiting..." >&2
+      exit 1
+    fi
+
+    IMAGE_TARBALL_NAME=$( echo "${IMAGE_NAME}" | rev | cut -d "/" -f 1 | rev | tr ":" "-" )
+    echo "IMAGE_TARBALL_NAME=${IMAGE_TARBALL_NAME}" >> dockerbuild.env
+
+    commit_before_short_sha=$(echo "${CI_COMMIT_BEFORE_SHA}" | cut -c1-8)
+    image_name_untagged=$( echo "${IMAGE_NAME}" | rev | cut -d ":" -f 2 | rev )
+    image_previous="${PBP_ARTIFACTORY_DOCKER_STAGING_LOCAL}/${image_name_untagged}:${commit_before_short_sha}"
+    image_tagged="${PBP_ARTIFACTORY_DOCKER_STAGING_LOCAL}/${IMAGE_NAME}:${CI_COMMIT_SHORT_SHA}"
+
+    docker_pull_status="TRUE (To disable set 'DOCKER_BUILD_DISABLE_PULL=1')"
+    docker_pull="--pull";
+    docker_cache_from_status="TRUE (To disable set 'DOCKER_BUILD_DISABLE_CACHE_FROM=1')"
+    docker_cache_from="--cache-from ${image_previous}";
+    docker_build_extra_args_status="FALSE (To set use variable DOCKER_BUILD_EXTRA_ARGS )"
+    [ -z "$DOCKER_BUILD_DISABLE_PULL" ] && unset docker_pull || docker_pull_status="FALSE";
+    [ -z "$DOCKER_BUILD_DISABLE_CACHE_FROM" ] && unset docker_cache_from || docker_cache_from_status="FALSE";
+    [ -z "$DOCKER_BUILD_EXTRA_ARGS" ] || docker_build_extra_args_status="$DOCKER_BUILD_EXTRA_ARGS"
+    build_args=(
+      $docker_cache_from
+      $docker_pull
+      -f "$DOCKERFILE_PATH"
+      $IMAGE_LABELS
+      $DOCKER_BUILD_EXTRA_ARGS
+      --tag "${image_tagged}"
+    )
+    echo -e "--[ Building Docker Image ]--------------------------------------------------------------------------------------"
+    echo -e "DockerFile:              ${DOCKERFILE_PATH}"
+    echo -e "BuildContext:            ${DOCKER_BUILD_CONTEXT}"
+    echo -e "DockerBuildPullSet:      ${docker_pull_status}"
+    echo -e "DockerBuildExtraArgsSet: ${docker_build_extra_args_status}"
+    echo -e "DockerBuildCacheFromSet: ${docker_cache_from_status}"
+    echo -e "CacheFromPreviousImage:  ${image_previous}"
+    echo -e "ImageTag:                ${PBP_ARTIFACTORY_DOCKER_STAGING_LOCAL}/${IMAGE_NAME}"
+    echo -e "ImageTarball:            ./${IMAGE_ARTIFACT_PATH}/${IMAGE_TARBALL_NAME}.tar"
+    echo -e "-----------------------------------------------------------------------------------------------------------------"
+
+    [ -z "$DOCKER_BUILD_DISABLE_CACHE_FROM" ] \
+      && echo -e "Attempting to pull a previously built image for use with --cache-from..." \
+      && \
+        (docker image pull --quiet "${image_previous}" \
+        || echo "No previously cached image found. The docker build will proceed without using a cached image")
+
+    docker build "${build_args[@]}" "${DOCKER_BUILD_CONTEXT}"
+    docker save "${PBP_ARTIFACTORY_DOCKER_STAGING_LOCAL}/${IMAGE_NAME}:${CI_COMMIT_SHORT_SHA}" | gzip > "${CI_PROJECT_DIR}/${IMAGE_ARTIFACT_PATH}/${IMAGE_TARBALL_NAME}.tar"
+
+    if [[ "$DOCKER_PUSH_BETWEEN_JOBS" == "true" ]]; then
+      echo "Publishing to staging ${PBP_ARTIFACTORY_DOCKER_STAGING_LOCAL}/${IMAGE_NAME}:${STAGING_TARGET_TAG}"
+      jf docker push ${image_tagged} --skip-login --detailed-summary --project ${PBP_ARTIFACTORY_PROJECT_KEY}
+      rm -rf ${CI_PROJECT_DIR}/${IMAGE_ARTIFACT_PATH}/*
+    fi
+
+    EOF
+  - chmod +x docker_build.sh
+
+.jfrog-login: &jfrog-login
+  - curl -s -fL "https://releases.jfrog.io/artifactory/jfrog-cli/v2-jf/${JFROG_CLI_VERSION}/jfrog-cli-linux-amd64/jf" -o /usr/local/bin/jf
+  - chmod +x /usr/local/bin/jf
+  - jf --version
+  - jf c add --url $PBP_JFROG_URL --user "${PBP_ARTIFACTORY_USER}" --password "${PBP_ARTIFACTORY_TOKEN}"
+
+.docker-staging-login: &docker-staging-login
+  - docker_login_filtered $PBP_ARTIFACTORY_USER $PBP_ARTIFACTORY_TOKEN $PBP_ARTIFACTORY_DOCKER_STAGING_LOCAL
+
+.docker-release-login: &docker-release-login
+  - docker_login_filtered $PBP_ARTIFACTORY_USER $PBP_ARTIFACTORY_TOKEN $PBP_ARTIFACTORY_DOCKER_RELEASE_LOCAL
+
+.build-img-docker-logins: &build-img-docker-logins
+  - |
+    docker_login_filtered $PBP_ARTIFACTORY_USER $PBP_ARTIFACTORY_TOKEN $PBP_ARTIFACTORY_DOCKER_RELEASE_LOCAL
+    docker_login_filtered $PBP_ARTIFACTORY_USER $PBP_ARTIFACTORY_TOKEN $PBP_MICROSOFT_DOCKER_REMOTE
+    docker_login_filtered $PBP_ARTIFACTORY_USER $PBP_ARTIFACTORY_TOKEN $PBP_DOCKERHUB_DOCKER_REMOTE
+
+.load-or-pull-image: &load-or-pull-image
+  - |
+    if [[ "$DOCKER_PUSH_BETWEEN_JOBS" == "true" ]]; then
+      docker_login_filtered $PBP_ARTIFACTORY_USER $PBP_ARTIFACTORY_TOKEN $PBP_ARTIFACTORY_DOCKER_STAGING_LOCAL
+      docker pull ${PBP_ARTIFACTORY_DOCKER_STAGING_LOCAL}/${IMAGE_NAME}:${CI_COMMIT_SHORT_SHA}
+    else
+      docker load --input ${IMAGE_ARTIFACT_PATH}/${IMAGE_TARBALL_NAME}.tar
+    fi
+
+.frog_reporting_helpers: &frog_reporting_helpers
+  - |
+    cat <<'EOF'>> scan_template.tmpl
+    ### JFrog Docker Scan Vulnerable Components for `{{env.Getenv "IMAGE_NAME"}}`
+    {{ if or (ds "data").securityViolations (ds "data").vulnerabilities }}
+    | SEVERITY | CVE | TYPE | IMPACTED PACKAGE VERSION | FIXED VERSION | IMPACTED PACKAGE NAME |
+    | -------- | --- | ---- | ------------------------ | ------------- | --------------------- |
+    {{ if (ds "data").vulnerabilities -}}{{ range (ds "data").vulnerabilities -}}
+    | {{.severity}} | {{ with .cves }}{{ (index . 0).id }}{{ else }}{{ .issueId }}{{ end }} | {{.impactedPackageName}} | {{ .impactedPackageVersion }} | {{ if .fixedVersions }}{{ .fixedVersions }}{{else}}-{{ end }} | {{ .impactedPackageType }} |
+    {{ end -}}{{ end -}}
+    {{ if or (ds "data").securityViolations -}}{{ range (ds "data").securityViolations -}}
+    | {{.severity}} | {{ with .cves }}{{ (index . 0).id }}{{ else }}{{ .issueId }}{{ end }} | {{.impactedPackageName}} | {{ .impactedPackageVersion }} | {{ if .fixedVersions }}{{ .fixedVersions }}{{else}}-{{ end }} | {{ .impactedPackageType }} |
+    {{ end -}}{{ end -}}
+    {{ else }}
+    ✨ No vulnerable components were found ✨
+    {{ end -}}
+    EOF
+
+#---[ Container Jobs Anchors ]-------------------------------------------------
+.image:build:preflight:
+  image: $PBP_DOCKERHUB_DOCKER_REMOTE/docker:$DOCKER_IMAGE_VERSION
+  stage: build
+  variables:
+    FF_SCRIPT_SECTIONS: "true"
+  before_script:
+    - *install_pipeline_helpers
+    - grant_pipeline_oidc_tokens
+    - echo "Sourcing helper functions"
+    - *docker_helper_functions
+    - echo "Downloading the jfrog CLI..."
+    - *jfrog-login
+    - echo "Logging into artifactory staging..."
+    - *docker-staging-login
+    - *build-img-docker-logins
+    - mkdir -p "${CI_PROJECT_DIR}/${IMAGE_ARTIFACT_PATH}"
+
+.image:build:
+  image: $PBP_DOCKERHUB_DOCKER_REMOTE/docker:$DOCKER_IMAGE_VERSION
+  stage: build
+  variables:
+    FF_SCRIPT_SECTIONS: "true"
+  before_script:
+    - *install_pipeline_helpers
+    - grant_pipeline_oidc_tokens
+    - echo "Sourcing helper functions"
+    - *docker_helper_functions
+    - echo "Downloading the jfrog CLI..."
+    - *jfrog-login
+    - echo "Logging into artifactory staging..."
+    - *docker-staging-login
+    - *build-img-docker-logins
+    - mkdir -p "${CI_PROJECT_DIR}/${IMAGE_ARTIFACT_PATH}"
+  script:
+    - '[[ -z "${DOCKER_BUILD_CONTEXT}" ]] && export DOCKER_BUILD_CONTEXT=$(dirname $DOCKERFILE_PATH)"/." && echo "DOCKER_BUILD_CONTEXT=${DOCKER_BUILD_CONTEXT}"'
+    - ./docker_build.sh
+  artifacts:
+    paths:
+      - ${CI_COMMIT_SHORT_SHA}/image/
+    reports:
+      dotenv: dockerbuild.env
+  tags:
+    - dev
+    - linux_amd64
+
+.image:scan:common:
+  image: ${PBP_DOCKERHUB_DOCKER_REMOTE}/docker:${DOCKER_IMAGE_VERSION}
+  variables:
+    GIT_STRATEGY: none
+    GITLAB_TOKEN: ${GITLAB_REPORTER_JOB_TOKEN}
+    NO_PROMPT: 1
+    NO_COLOR: 1
+  stage: test
+  before_script:
+    - *install_pipeline_helpers
+    - grant_pipeline_oidc_tokens
+    - echo "Downloading the jfrog CLI..."
+    - *jfrog-login
+    - *frog_reporting_helpers
+    - *docker_helper_functions
+
+# scan container and print results
+.image:scan:
+  extends:
+    - .image:scan:common
+  script:
+    - *load-or-pull-image
+    - jf docker scan ${PBP_ARTIFACTORY_DOCKER_STAGING_LOCAL}/${IMAGE_NAME}:${CI_COMMIT_SHORT_SHA} --watches pbp-poc-watch
+
+# scan container and report results back to MR
+.image:scan:mr-report:
+  extends:
+    - .image:scan:common
+  script:
+    - *load-or-pull-image
+    - jf docker scan ${PBP_ARTIFACTORY_DOCKER_STAGING_LOCAL}/${IMAGE_NAME}:${CI_COMMIT_SHORT_SHA} --watches ${ARTIFACTORY_CICDOPS_XRAY_WATCH_NAME} --format simple-json 2> /dev/null 1> results.json
+    - SCAN_REPORT_MARKDOWN="$(cat results.json | gomplate -f scan_template.tmpl -d data=stdin:///results.json)"
+    - if [[ -n "${CI_MERGE_REQUEST_ID}" ]]; then glab mr note "${CI_MERGE_REQUEST_IID}" --repo "${CI_MERGE_REQUEST_PROJECT_PATH}" --message "${SCAN_REPORT_MARKDOWN}" --unique; fi
+
+# load an image and publish it to jfrog-staging
+.image:publish:staging:
+  image: $PBP_DOCKERHUB_DOCKER_REMOTE/docker:$DOCKER_IMAGE_VERSION
+  variables:
+    GIT_STRATEGY: none
+    STAGING_TARGET_TAG: ${CI_COMMIT_SHORT_SHA}
+  stage: publish
+  before_script:
+    - *install_pipeline_helpers
+    - grant_pipeline_oidc_tokens
+    - echo "Sourcing helper functions"
+    - *docker_helper_functions
+    - echo "Downloading the jfrog CLI..."
+    - *jfrog-login
+    - *frog_reporting_helpers
+    - echo "Logging into artifactory staging..."
+    - *docker-staging-login
+  script:
+    - *load-or-pull-image
+    - jf docker push ${PBP_ARTIFACTORY_DOCKER_STAGING_LOCAL}/${IMAGE_NAME}:${STAGING_TARGET_TAG} --skip-login --detailed-summary --project ${PBP_ARTIFACTORY_PROJECT_KEY}
+    - echo "Publishing build info to artifactory for build name ${JFROG_CLI_BUILD_NAME}"
+    - echo "Publishing to staging ${PBP_ARTIFACTORY_DOCKER_STAGING_LOCAL}/${IMAGE_NAME}:${STAGING_TARGET_TAG}"
+    - jf rt build-publish ${JFROG_CLI_BUILD_NAME} ${JFROG_CLI_BUILD_NUMBER} --project ${PBP_ARTIFACTORY_PROJECT_KEY} --detailed-summary
+
+# check which branch was merged into the current one, fetch its sha and
+# promote that image from staging to release
+.image:promote:release-from-mr:
+  image: $PBP_DOCKERHUB_DOCKER_REMOTE/docker:$DOCKER_IMAGE_VERSION
+  variables:
+    GIT_STRATEGY: none
+    SOURCE_TAG: ${CI_COMMIT_SHORT_SHA}
+    TARGET_TAG: ${CI_COMMIT_SHORT_SHA}
+    TARGET_IMAGE_NAME: ${IMAGE_NAME}
+    SOURCE_REPOSITORY: pbp-docker-staging-local
+    DESTINATION_REPOSITORY: pbp-docker-release-local
+  stage: publish
+  before_script:
+    - *install_pipeline_helpers
+    - grant_pipeline_oidc_tokens
+    - echo "Sourcing helper functions"
+    - *docker_helper_functions
+    - echo "Downloading the jfrog CLI..."
+    - *jfrog-login
+    - *frog_reporting_helpers
+    - echo "Logging into artifactory staging..."
+    - *docker-staging-login
+    - echo "Logging into artifactory release..."
+    - *docker-release-login
+  script:
+    - bash
+    - |
+      curl -s --header "PRIVATE-TOKEN: ${GITLAB_READ_API_TOKEN}"  --url "https://gitlab.com/api/v4/projects/${CI_PROJECT_ID}/merge_requests" > mr_response.json
+      PREVIOUS_SHA=$(cat mr_response.json | jq -r --arg current_sha "${CI_COMMIT_SHA}" '.[] | select(.merge_commit_sha==$current_sha) | .sha')
+    - SHORT_SHA="${PREVIOUS_SHA:0:8}"
+    - echo "Promoting from ${PBP_ARTIFACTORY_DOCKER_STAGING_LOCAL}/${IMAGE_NAME}:${SHORT_SHA} to ${PBP_ARTIFACTORY_DOCKER_RELEASE_LOCAL}/${TARGET_IMAGE_NAME}:${TARGET_TAG}..."
+    - jf rt docker-promote "${IMAGE_NAME}" "${SOURCE_REPOSITORY}" "${DESTINATION_REPOSITORY}" --source-tag "${SHORT_SHA}" --target-tag "${TARGET_TAG}" --target-docker-image "${TARGET_IMAGE_NAME}" --copy
+    - echo "Image released to ${PBP_ARTIFACTORY_DOCKER_RELEASE_LOCAL}/${TARGET_IMAGE_NAME}:${TARGET_TAG}"

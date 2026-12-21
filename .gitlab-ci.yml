@@ -1,0 +1,77 @@
+stages:
+  - test
+  - publish
+  - deploy
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH
+
+include:
+  - project: 'paybyphone/development/build-and-release/ci-pipelines/templates'
+    file:
+      - 'pipelines/snyk/.snyk.gitlab-ci.yml'
+    ref: v3.17.4
+    inputs:
+      snyk_allow_failure: true
+  - project: 'paybyphone/development/build-and-release/ci-pipelines/templates'
+    file:
+      - 'pipelines/.default-config.gitlab-ci.yml'
+    ref: v3.17.4
+
+variables:
+  SVC_PREFIX: "svc"
+  ADD_UNIX_TIMESTAMP_SUFFIX: "true"
+  SVC_SOFTWARE_DOMAIN: "engagement"
+  ECR_IMAGE_NAME: "pbp-app-${SVC_NAME}" # needs to line up with what's created in tf
+  DISABLE_TERRAFORM_DEPLOY: "true"
+  DOCKER_PUSH_BETWEEN_JOBS: "true" # genassist containers are too big to store as artifacts
+  DEV_AWS_ACCOUNT_ID: "987884583816" # pbp-pd-ai-dev
+  INT_AWS_ACCOUNT_ID: "017684098992" # pbp-pd-ai-int
+  CONS_AWS_ACCOUNT_ID: "800939197206" # pbp-pd-ai-cons
+  PROD_AWS_ACCOUNT_ID: "272206397312" # pbp-pd-ai-prod
+
+   # Frontend CloudFront deployment variables
+  DEV_AdminPortal_Account_ID: "987884583816"
+  INT_AdminPortal_Account_ID: "017684098992"
+  CONS_AdminPortal_Account_ID: "800939197206"
+  PROD_AdminPortal_Account_ID: "272206397312"
+  BUILD_DIRECTORY: "frontend/dist"
+  BUCKET_PATH: s3://pbp-app-genasist-web-${AWS_ACCOUNT_ID}-ca-central-1/public
+  NODE_VERSION: "18.18.0"
+
+#release_matrix:
+backend_pipeline:
+  stage: publish
+  trigger:
+    include:
+      - local: gitlab/templates/.ecr-release-linux-pipeline.gitlab-ci.yml
+    strategy: depend
+    forward:
+      pipeline_variables: true
+      yaml_variables: true
+  variables:
+    PARENT_PIPELINE_SOURCE: "$CI_PIPELINE_SOURCE"
+    PARENT_COMMIT_BRANCH: "$CI_COMMIT_BRANCH"
+    PARENT_OPEN_MERGE_REQUESTS: "$CI_OPEN_MERGE_REQUESTS"
+  parallel:
+    matrix:
+      # - SVC_NAME: "genassist-frontend"
+      #   DOCKERFILE_PATH: "./frontend/Dockerfile"
+      - SVC_NAME: "genassist"
+        DOCKERFILE_PATH: "./backend/Dockerfile"
+      # TODO: add entries for celery and the other containers when their dockerfiles are here
+
+frontend_pipeline:
+  stage: publish
+  trigger:
+    include:
+      - local: gitlab/templates/.frontend-pipeline.gitlab-ci.yml
+    #strategy: depend
+    forward:
+      pipeline_variables: true
+      yaml_variables: false
+      
