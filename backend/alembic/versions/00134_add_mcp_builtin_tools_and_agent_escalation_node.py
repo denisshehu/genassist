@@ -1,7 +1,7 @@
 """add mcp builtin tools and agent escalation node
 
 Revision ID: 8f56941fefe5
-Revises: 454448e85877
+Revises: 6bcb8d88577f
 Create Date: 2026-12-16 19:03:29.383890
 """
 
@@ -14,7 +14,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "8f56941fefe5"
-down_revision: Union[str, None] = "454448e85877"
+down_revision: Union[str, None] = "6bcb8d88577f"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
